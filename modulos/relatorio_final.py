@@ -54,6 +54,43 @@ def extrair_depositos_previos_dinheiro(caminho_pdf: str) -> bool:
         logging.error(f"Erro ao extrair depósitos prévios: {e}")
         return False
 
+def extrair_emolumentos_juiz_paz(caminho_pdf: str) -> bool:
+    """
+    Lê o PDF de Atos Praticados e captura o valor de EMOLUMENTOS do
+    "Total por ato" da seção "Verificação do Juiz de Paz".
+    A seção pode atravessar páginas, por isso o texto é concatenado.
+    Se a seção não existir ou não tiver atos pagos, o valor fica 0.0.
+    """
+    context.emolumentos_juiz_paz = 0.0
+
+    try:
+        with pdfplumber.open(caminho_pdf) as pdf:
+            texto = "\n".join((pagina.extract_text() or "") for pagina in pdf.pages)
+
+        # Do título da seção até o primeiro "Total por ato" seguinte;
+        # o 1º valor monetário após "Gratuitos:N" na mesma linha é o EMOLUMENTOS.
+        match = re.search(
+            r"Juiz de Paz.*?Total por ato:\s*Gratuitos:\s*\d+[ \t]*([\d.]+,\d{2})?",
+            texto, re.DOTALL | re.IGNORECASE
+        )
+
+        if not match:
+            logging.warning("Seção 'Verificação do Juiz de Paz' não localizada no PDF de Atos. Valor definido como 0.0.")
+            return False
+
+        if match.group(1):
+            valor_float = float(match.group(1).replace('.', '').replace(',', '.'))
+            context.emolumentos_juiz_paz = valor_float
+            logging.info(f"Emolumentos do Juiz de Paz extraídos: R$ {valor_float:.2f}")
+        else:
+            logging.info("Seção 'Verificação do Juiz de Paz' sem atos pagos. Valor definido como 0.0.")
+        return True
+
+    except Exception as e:
+        logging.error(f"Erro ao extrair emolumentos do Juiz de Paz: {e}")
+        return False
+
+
 def salvar_relatorio_pdf(data_alvo: str):
     """Gera o arquivo PDF final de forma robusta e limpa."""
 
@@ -73,9 +110,11 @@ def salvar_relatorio_pdf(data_alvo: str):
     s = to_float(fin.get('SELO', 0.0))
     iss = to_float(fin.get('ISS', 0.0))
     dp = to_float(getattr(context, 'depositos_previos_dinheiro', 0.0))
+    jp = to_float(getattr(context, 'emolumentos_juiz_paz', 0.0))
 
-    # Cálculos
-    sub1 = e + p + s
+    # Cálculos (emolumentos do Juiz de Paz não pertencem ao Oficial)
+    e_liquido = e - jp
+    sub1 = e_liquido + p + s
     sub2 = sub1 - dp
     sub3 = sub2 + iss
 
@@ -107,7 +146,9 @@ def salvar_relatorio_pdf(data_alvo: str):
         pdf.cell(60, 10, f"R$ {valor:,.2f}", border=1, align='R')
         pdf.ln(10) # Quebra de linha externa, evita erro de tipo
 
-    add_linha("EMOLUMENTOS", e)
+    add_linha("EMOLUMENTOS (bruto)", e)
+    add_linha("(-) Emolumentos do Juiz de Paz", jp)
+    add_linha("EMOLUMENTOS (líquido)", e_liquido, True)
     add_linha("PMCMV", p)
     add_linha("SELOS", s)
     add_linha("SUBTOTAL 1", sub1, True)
@@ -168,10 +209,12 @@ def executar(data_alvo: str):
 
     data_formatada = f"{data_alvo[0:2]}-{data_alvo[2:4]}-{data_alvo[4:8]}"
     nome_caixa = f"Caixa-{data_formatada}.pdf"
+    nome_atos = f"Atos-{data_formatada}.pdf"
 
     # Garante que o caminho da pasta seja uma string válida
     caminho_tmp = os.path.join(diretorio_base, "tmp")
     caminho_caixa = os.path.join(caminho_tmp, nome_caixa)
+    caminho_atos = os.path.join(caminho_tmp, nome_atos)
 
     logging.info(f"--> Executando Passo 6: Finalização, Relatórios e Impressão")
 
@@ -180,6 +223,13 @@ def executar(data_alvo: str):
         extrair_depositos_previos_dinheiro(caminho_caixa)
     else:
         logging.warning(f"PDF de conferência não encontrado: {nome_caixa}")
+
+    # 2.1 Emolumentos do Juiz de Paz (deduzidos dos emolumentos no fechamento)
+    if os.path.exists(caminho_atos):
+        extrair_emolumentos_juiz_paz(caminho_atos)
+    else:
+        context.emolumentos_juiz_paz = 0.0
+        logging.warning(f"PDF de atos não encontrado: {nome_atos}")
 
     # 3. Geração do Relatório de Fechamento PDF
     salvar_relatorio_pdf(data_alvo)
