@@ -114,19 +114,26 @@ def extrair_fundos_atos(caminho_pdf):
                 for linha in tabela:
                     # Verifica se a linha atual contém o "Total geral" na Coluna 0
                     if linha and linha[0] and "Total geral" in str(linha[0]):
+                        # A linha pode vir com uma célula a menos quando o total cai sozinho
+                        # em uma nova página. Por isso as colunas são contadas a partir da
+                        # célula "Pagos/Gratuitos", e não do início da linha.
+                        base = next((i for i, c in enumerate(linha) if c and "Pagos" in str(c)), None)
+                        if base is None:
+                            raise RuntimeError("Coluna 'Pagos' não localizada na linha 'Total geral' de Atos.")
+
                         try:
                             # Mapeamento Determinístico (Exato)
-                            fundos_encontrados["Emolumentos"] = limpar_celula(linha[3])
-                            fundos_encontrados["FETJ"] = limpar_celula(linha[4])
-                            fundos_encontrados["FUNDPERJ"] = limpar_celula(linha[5])
-                            fundos_encontrados["FUNPERJ"] = limpar_celula(linha[6])
-                            fundos_encontrados["FUNARPEN"] = limpar_celula(linha[7])
-                            fundos_encontrados["PMCMV"] = limpar_celula(linha[8])
-                            fundos_encontrados["FUNPGALERJ"] = limpar_celula(linha[9])
-                            fundos_encontrados["FUNPGT"] = limpar_celula(linha[10])
-                            fundos_encontrados["ISS"] = limpar_celula(linha[11])
-                            fundos_encontrados["SELO"] = limpar_celula(linha[12])
-                            fundos_encontrados["FUNDAC_PGUERJ"] = limpar_celula(linha[13])
+                            fundos_encontrados["Emolumentos"] = limpar_celula(linha[base + 1])
+                            fundos_encontrados["FETJ"] = limpar_celula(linha[base + 2])
+                            fundos_encontrados["FUNDPERJ"] = limpar_celula(linha[base + 3])
+                            fundos_encontrados["FUNPERJ"] = limpar_celula(linha[base + 4])
+                            fundos_encontrados["FUNARPEN"] = limpar_celula(linha[base + 5])
+                            fundos_encontrados["PMCMV"] = limpar_celula(linha[base + 6])
+                            fundos_encontrados["FUNPGALERJ"] = limpar_celula(linha[base + 7])
+                            fundos_encontrados["FUNPGT"] = limpar_celula(linha[base + 8])
+                            fundos_encontrados["ISS"] = limpar_celula(linha[base + 9])
+                            fundos_encontrados["SELO"] = limpar_celula(linha[base + 10])
+                            fundos_encontrados["FUNDAC_PGUERJ"] = limpar_celula(linha[base + 11])
                         except IndexError:
                             logging.warning("Colunas insuficientes na linha de Totais de Atos.")
 
